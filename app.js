@@ -1,181 +1,218 @@
-const express = require('express');
-const mongoose = require('mongoose');
-const bcrypt = require('bcrypt');
-const rateLimit = require('express-rate-limit');
-const helmet=require('helmet')
-const jwt = require('jsonwebtoken');
-const nodemailer = require('nodemailer');
-const dotenv = require('dotenv');
-//const cors = require('cors');
-
+const express=require('express');
+const cors=require('cors')
+const bcrypt=require('bcrypt');
+const rateLimit=require('express-rate-limit');
+const dotenv=require('dotenv');
+const nodemailer=require('nodemailer');
+const helmet=require('helmet');
+const jwt=require('jsonwebtoken')
 dotenv.config();
 
-const app = express();
-const port = process.env.PORT || 3000;
 
-// Middleware
-//app.use(cors());
-app.use(express.json());
-app.use(helmet())
-app.use(cors());
 
+
+//step 1- import the package
+
+const mongoose=require('mongoose');        
+const app=express();
+const port=process.env.PORT
+//middlewares
 const limiter = rateLimit({
-	windowMs: 15 * 60 * 1000,
-	limit: 3,
-	standardHeaders: 'draft-8',
-	legacyHeaders: false,
-	ipv6Subnet: 56,
-});
-app.use(limiter);
+	windowMs: 15 * 60 * 1000, // 15 minutes
+	limit: 100, // Limit each IP to 100 requests per `window` (here, per 15 minutes).
+	standardHeaders: 'draft-8', // draft-6: `RateLimit-*` headers; draft-7 & draft-8: combined `RateLimit` header
+	legacyHeaders: false, // Disable the `X-RateLimit-*` headers.
+	ipv6Subnet: 56, // Set to 60 or 64 to be less aggressive, or 52 or 48 to be more aggressive
+	// store: ... , // Redis, Memcached, etc. See below.
+})
 
-// DB Connection
-async function connection() {
-	await mongoose.connect(process.env.MONGODBURL);
+// Apply the rate limiting middleware to all requests.
+app.use(limiter)
+app.use(helmet())
+app.use(cors());  //------->middle ware which enables cors
+app.use(express.json())
+
+//step 2-establish a connection       ------->connection string
+async function connection(){
+ await mongoose.connect(process.env.MONGODBURL)
+ 
+
 }
 
-// Schemas & Models
-const productSchema = new mongoose.Schema({
-	name: { type: String, required: true },
-	price: { type: Number, required: true },
-	qty: { type: Number, required: true },
-	image: { type: String, required: true }
-});
+//step 3-create a schema
+let porductschema=new mongoose.Schema({
+    name:{type:String,required:true},
+    price:{type:Number,required:true},
+    qty:{type:Number,required:true},
+    image:{type:String,required:true}
+})
 
-const Product = mongoose.model('products', productSchema);
+//step 4-create a model
+let productmodel=mongoose.model('products',porductschema)
 
-const userSchema = new mongoose.Schema({
-	username: { type: String, required: true, unique: true },
-	password: { type: String, required: true },
-	email: { type: String, required: true }
-});
+// let products=[{
+// user schema
+let userschema=new mongoose.Schema({
+  username:{type:String,required:true,unique:true},
+  password:{type:String,required:true},
+  email:{type:String,required:true}
 
-const User = mongoose.model('users', userSchema);
-
-// Routes
-app.get('/', (req, res) => {
-	res.send("Server is active.");
-});
-
-// Add product
-app.post('/products', async (req, res) => {
-	try {
-		const { name, price, image, qty } = req.body;
-		await Product.create({ name, price, image, qty });
-		res.status(201).json({ message: "Product Added Successfully" });
-	} catch (error) {
-		res.status(500).json({ message: error.message });
-	}
-});
-
-// Get all products
-app.get('/products', async (req, res) => {
-	try {
-		const products = await Product.find();
-		res.status(200).json({ products });
-	} catch (error) {
-		res.status(500).json({ message: error.message });
-	}
-});
-
-// Register user
-app.post('/register', async (req, res) => {
-	try {
-		const { username, password, email } = req.body;
-		const user = await User.findOne({ username });
-		if (user) return res.json({ message: "User already exists" });
-
-		const hashpassword = await bcrypt.hash(password, 10);
-		await User.create({ username, password: hashpassword, email });
-
-		res.json({ message: "Registration Successful" });
-	} catch (error) {
-		res.status(500).json({ message: error.message });
-	}
-});
-
-// Login user
-app.post('/login', async (req, res) => {
-	try {
-		const { username, password } = req.body;
-		const user = await User.findOne({ username });
-		if (!user) return res.json({ message: "User Not Found" });
-
-		const authUser = await bcrypt.compare(password, user.password);
-		if (!authUser) return res.json({ message: "Invalid Credentials" });
-
-		const secret = process.env.JWT_SECRET;
-		const token = jwt.sign({ user: username }, secret, { expiresIn: '1h' });
-
-		res.json({ message: "Login Successfully", token });
-	} catch (error) {
-		res.status(500).json({ message: error.message });
-	}
-});
-
-// Delete product
-app.delete('/product', async (req, res) => {
-	try {
-		const { _id } = req.body;
-		await Product.findByIdAndDelete(_id);
-		res.json({ message: "Product Deleted Successfully" });
-	} catch (error) {
-		res.status(500).json({ message: error.message });
-	}
-});
-
-// Update product
-app.put('/products', async (req, res) => {
-	try {
-		const { _id, ...updateFields } = req.body;
-		await Product.findByIdAndUpdate(_id, updateFields);
-		res.json({ message: "Product Updated Successfully" });
-	} catch (error) {
-		res.status(500).json({ message: error.message });
-	}
-});
-
-// Send email
-const transporter = nodemailer.createTransport({
-	service: 'gmail',
-	auth: {
-		user: process.env.GMAIL_USER,
-		pass: process.env.GMAIL_APP_PASSWORD
-	}
-});
-
-app.post('/send-email', async (req, res) => {
-	try {
-		const { to, subject, html } = req.body;
-
-		const mailOptions = {
-			from: process.env.GMAIL_USER,
-			to,
-			subject,
-			html
-		};
-
-		await transporter.sendMail(mailOptions);
-		res.json({ message: "Email sent successfully" });
-	} catch (error) {
-		res.status(500).json({ message: error.message });
-	}
-});
-
-// Start server
-app.listen(port, async () => {
-	console.log(`Server is running on port ${port}`);
-	await connection();
-	console.log('DB is connected');
-});
+})    
+ let usermodel=mongoose.model('user',userschema);
 
 
 
+app.get('/',function(req,res){
+    res.send('server is active')
+})
 
-//GET Request
 app.get('/userdetails',function(req,res){
-   let age=req.query.age;
-   let location=req.query.location;
-    res.json({
-        message:`This person age is ${age} and his/her location is ${location}`
+  let age=req.query.age;
+  let location=req.query.location;
+  res.json({
+    message:`This person age is ${age} and his/her location is ${location}`
+  })
+})
+
+//api -2 --->fetch all products
+
+app.post('/products',async function(req,res){
+    try {
+      const {name,price,image,qty}=req.body
+      let products=await  productmodel.create({name,price,image,qty})
+      res.status(201).json({
+        message:"product added successfully"
+      })
+        
+    } catch (error) {
+      res.json({
+        message:error.message
+      })
+        
+    }
+})
+app.get('/products',async function (req,res) {
+  try {
+    let products= await productmodel.find();
+    res.status(200).json({
+      products
     })
+  }catch (error){
+    res.json({
+      message:error.message
+    })
+
+  } 
+})
+
+//api-3  ----->sore products in a database
+
+
+// api -----> delete
+app.delete('/products',async function(req,res){
+  try{
+    const {_id}=req.body;
+    let products= await productmodel.findByIdAndDelete(_id);
+    res.json({
+      message:"product is deleted successfully"
+    })
+  } catch (error){
+    res.json({
+      message:error.message
+    })
+     
+  }
+})
+
+app.put('/products',async function(req,res){
+  try{
+    const{_id,name}=req.body;
+    let products=await productmodel.findByIdAndUpdate(_id,name)
+    res.json({
+      
+      message:"product is updated"
+    })
+  } catch (error){
+    res.json({
+      message:error.message
+    })
+  }
+})
+ //api6----> store registration details
+
+ 
+
+
+app.post('/register', async function(req,res){
+  try{
+    const {username,password,email}=req.body;
+    let user= await usermodel.findOne({username})
+    if(user) return res.json({message:"user Already exsits"})
+    let hashpassword= await bcrypt.hash(password,10);
+  let finaluser= await usermodel.create({username,password:hashpassword,email})
+
+  const transporter = nodemailer.createTransport({
+    service: 'gmail',
+    auth:{
+        user: process.env.GMAIL_USER,
+        pass: process.env.GMAIL_APP_PASSWORD
+    }
+});
+const mailOption={
+    from: process.env.GMAIL_USER,
+    to: 'chrohankumar8504@gmail.com',
+    subject: 'tes email from gmail',
+    text: 'hello this is a test email snet through gmail using nodemailer',
+    html: `
+    <h2>hi,you have successfully registered ${username}<!h2>
+    `
+};
+console.log('sending email')
+// send the mail
+transporter.sendMail(mailOption);
+  res.json({
+    message:'registration successfull'
+  })
+    
+  }catch (error){
+    res.json({
+      message:error.message
+    })
+
+  }
+})
+
+app.post('/login',async function(req,res){
+try{
+const{username,password}=req.body;
+let user=await usermodel.findOne({username})
+if(!user)return res.json({message:"usre not found"})
+  let authuser=bcrypt.compare(password,user.password);
+if(!authuser) return res.json({message:"invalid credentials"})
+  //token generation
+let Secret=Osman123
+let token=await jwt.sign({user:username}.Secret,{expireIn:'1hr'})
+if(!token) return res.json({
+  message:"token is required"
+})
+
+  res.json({message:"login successful"},token)
+
+}catch(error){
+res.json({
+  message:error.message
+})
+}
+
+})
+
+
+
+
+app.listen(port,async function(){
+    console.log(`the server is running on ${port}`)
+    await connection();
+    console.log('DB IS CONNECTED')
+  
+
 })
